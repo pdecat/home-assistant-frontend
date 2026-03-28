@@ -497,6 +497,15 @@ export const changeZHANetworkChannel = (
     new_channel: newChannel,
   });
 
+export const readEntityAttribute = (
+  callWS: HomeAssistant["callWS"],
+  entityId: string
+): Promise<void> =>
+  callWS({
+    type: "zha/entity/read",
+    entity_id: entityId,
+  });
+
 export const INITIALIZED = "INITIALIZED";
 export const INTERVIEW_COMPLETE = "INTERVIEW_COMPLETE";
 export const CONFIGURED = "CONFIGURED";

@@ -1,7 +1,9 @@
 import "@home-assistant/webawesome/dist/components/divider/divider";
 import {
+  mdiAlertCircle,
   mdiBackupRestore,
   mdiChartBoxOutline,
+  mdiCheck,
   mdiClose,
   mdiCodeBraces,
   mdiCogOutline,
@@ -16,6 +18,7 @@ import {
   mdiPencilOff,
   mdiPencilOutline,
   mdiPlusBoxMultipleOutline,
+  mdiRefresh,
   mdiTransitConnectionVariant,
 } from "@mdi/js";
 import type {
@@ -62,6 +65,7 @@ import type { HaDropdownSelectEvent } from "../../components/ha-dropdown";
 import "../../components/ha-dropdown-item";
 import "../../components/ha-icon-button";
 import "../../components/ha-icon-button-prev";
+import "../../components/ha-spinner";
 import "./ha-more-info-related";
 import { downloadCameraSnapshot } from "../../data/camera";
 import {
@@ -81,6 +85,7 @@ import {
   updateEntityRegistryEntry,
 } from "../../data/entity/entity_registry";
 import { UNAVAILABLE } from "../../data/entity/entity";
+import { readEntityAttribute } from "../../data/zha";
 import { DirtyStateProviderMixin } from "../../mixins/dirty-state-provider-mixin";
 import type { EntitySettingsState } from "../../panels/config/entities/entity-registry-settings-editor";
 import type { Helper } from "../../panels/config/helpers/const";
@@ -268,6 +273,8 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
 
   @state() private _isEscapeEnabled = true;
 
+  @state() private _refreshState?: "loading" | "success" | "error";
+
   protected scrollFadeThreshold = 24;
 
   protected get scrollableElement(): HTMLElement | null {
@@ -389,6 +396,23 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
       !!this._hassConfig?.user?.is_admin ||
       !!this._hassConfig?.auth.external?.config.hasEntityAddTo
     );
+  }
+
+  private _shouldShowRefresh(): boolean {
+    return this._entry?.platform === "zha";
+  }
+
+  private async _handleRefresh() {
+    this._refreshState = "loading";
+    try {
+      await readEntityAttribute(this._api.callWS, this._entityId!);
+      this._refreshState = "success";
+    } catch (_err) {
+      this._refreshState = "error";
+    }
+    setTimeout(() => {
+      this._refreshState = undefined;
+    }, 2000);
   }
 
   private _getDeviceId(): string | null {
@@ -715,8 +739,13 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
       (deviceId && registries?.devices[deviceId]?.entry_type) || "device";
 
     const isDefaultView = this._currView === DEFAULT_VIEW && !this._childView;
+    const isSpecificInitialView =
+      this._initialView !== DEFAULT_VIEW && !this._childView;
     const showCloseIcon =
-      isDefaultView && this._parentEntityIds.length === 0 && !this._childView;
+      (isDefaultView &&
+        this._parentEntityIds.length === 0 &&
+        !this._childView) ||
+      (isSpecificInitialView && !this._childView);
 
     const nameParts = !registries
       ? undefined
@@ -791,6 +820,7 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
             ${dynamicElement(this._childView.viewTag, {
               entry: this._entry,
               params: this._childView.viewParams,
+              yamlMode: this._detailsYamlMode,
             })}
           </div>
         `
@@ -881,10 +911,10 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
           <p class="main">${title}</p>
         </span>
         ${
-          isDefaultView
+          isDefaultView || isSpecificInitialView
             ? html`
                 ${
-                  this._shouldShowHistory(domain)
+                  isDefaultView && this._shouldShowHistory(domain)
                     ? html`
                         <ha-icon-button
                           slot="headerActionItems"
@@ -900,6 +930,32 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                 ${
                   !__DEMO__ && isAdmin
                     ? html`
+                        ${
+                          this._shouldShowRefresh()
+                            ? this._refreshState === "loading"
+                              ? html`<ha-spinner
+                                  size="small"
+                                  slot="headerActionItems"
+                                ></ha-spinner>`
+                              : html`
+                                  <ha-icon-button
+                                    slot="headerActionItems"
+                                    .path=${
+                                      this._refreshState === "success"
+                                        ? mdiCheck
+                                        : this._refreshState === "error"
+                                          ? mdiAlertCircle
+                                          : mdiRefresh
+                                    }
+                                    class=${this._refreshState || ""}
+                                    @click=${this._handleRefresh}
+                                    .label=${this._i18n.localize(
+                                      "ui.common.refresh"
+                                    )}
+                                  ></ha-icon-button>
+                                `
+                            : nothing
+                        }
                         <ha-icon-button
                           slot="headerActionItems"
                           .label=${this._i18n.localize(
@@ -926,6 +982,21 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                                   ${downloadSnapshotMenuItem}
                                   ${directionsMenuItem}
                                   <wa-divider></wa-divider>
+                                `
+                              : nothing
+                          }
+                          ${
+                            isSpecificInitialView
+                              ? html`
+                                  <ha-dropdown-item value="info">
+                                    <ha-svg-icon
+                                      slot="icon"
+                                      .path=${mdiInformationOutline}
+                                    ></ha-svg-icon>
+                                    ${this._i18n.localize(
+                                      "ui.dialogs.more_info_control.info"
+                                    )}
+                                  </ha-dropdown-item>
                                 `
                               : nothing
                           }
@@ -1085,7 +1156,8 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                       `
                 }
               `
-            : this._currView === "details"
+            : this._currView === "details" ||
+                this._childView?.viewTag === "ha-more-info-details"
               ? html`
                   <ha-icon-button
                     slot="headerActionItems"

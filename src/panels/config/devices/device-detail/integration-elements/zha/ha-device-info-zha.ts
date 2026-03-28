@@ -6,7 +6,11 @@ import { consume } from "../../../../../../common/decorators/consume";
 import { consumeLocalize } from "../../../../../../common/decorators/consume-context-entry";
 import type { LocalizeFunc } from "../../../../../../common/translations/localize";
 import "../../../../../../components/ha-expansion-panel";
-import { apiContext } from "../../../../../../data/context";
+import {
+  apiContext,
+  entitiesContext,
+  statesContext,
+} from "../../../../../../data/context";
 import type { DeviceRegistryEntry } from "../../../../../../data/device/device_registry";
 import type { ZHADevice } from "../../../../../../data/zha";
 import { fetchZHADevice, ZHADeviceType } from "../../../../../../data/zha";
@@ -26,21 +30,65 @@ export class HaDeviceInfoZha extends LitElement {
   @consume({ context: apiContext, subscribe: true })
   private _api!: ContextType<typeof apiContext>;
 
+  @state()
+  @consume({ context: entitiesContext, subscribe: true })
+  private _entities!: ContextType<typeof entitiesContext>;
+
+  @state()
+  @consume({ context: statesContext, subscribe: true })
+  private _states!: ContextType<typeof statesContext>;
+
   @state() private _zhaDevice?: ZHADevice;
 
-  protected updated(changedProperties: PropertyValues<this>) {
+  @state() private _lastFetch = 0;
+
+  @state() private _expanded =
+    localStorage.getItem("zha-device-info-expanded") === "true";
+
+  protected updated(changedProperties: PropertyValues) {
     super.updated(changedProperties);
     if (changedProperties.has("device")) {
-      const zigbeeConnection = this.device.connections.find(
-        (conn) => conn[0] === "zigbee"
-      );
-      if (!zigbeeConnection) {
-        return;
-      }
-      fetchZHADevice(this._api.callWS, zigbeeConnection[1]).then((device) => {
-        this._zhaDevice = device;
-      });
+      this._fetchDevice();
+      return;
     }
+
+    if (
+      (changedProperties.has("_states") ||
+        changedProperties.has("_entities")) &&
+      this.device
+    ) {
+      this._checkEntityUpdates();
+    }
+  }
+
+  private _checkEntityUpdates() {
+    const entities = Object.values(this._entities ?? {}).filter(
+      (ent) => ent.device_id === this.device.id
+    );
+
+    for (const ent of entities) {
+      const stateObj = this._states?.[ent.entity_id];
+      if (stateObj) {
+        const lastUpdated = new Date(stateObj.last_updated).getTime();
+        if (lastUpdated > this._lastFetch) {
+          this._fetchDevice();
+          return;
+        }
+      }
+    }
+  }
+
+  private _fetchDevice() {
+    const zigbeeConnection = this.device.connections.find(
+      (conn) => conn[0] === "zigbee"
+    );
+    if (!zigbeeConnection) {
+      return;
+    }
+    fetchZHADevice(this._api.callWS, zigbeeConnection[1]).then((device) => {
+      this._zhaDevice = device;
+      this._lastFetch = Date.now();
+    });
   }
 
   protected render() {
@@ -49,7 +97,11 @@ export class HaDeviceInfoZha extends LitElement {
     }
     const srcId = formatGreenPowerSrcId(this._zhaDevice);
     return html`
-      <ha-expansion-panel header="Zigbee info">
+      <ha-expansion-panel
+        header="Zigbee info"
+        .expanded=${this._expanded}
+        @expanded-changed=${this._handleExpandedChanged}
+      >
         ${
           this._zhaDevice.device_type !== ZHADeviceType.GreenPower
             ? html`<div>Nwk: ${formatAsPaddedHex(this._zhaDevice.nwk)}</div>`
@@ -103,6 +155,11 @@ export class HaDeviceInfoZha extends LitElement {
         }
       </ha-expansion-panel>
     `;
+  }
+
+  private _handleExpandedChanged(ev: CustomEvent) {
+    this._expanded = ev.detail.expanded;
+    localStorage.setItem("zha-device-info-expanded", String(this._expanded));
   }
 
   static get styles(): CSSResultGroup {
